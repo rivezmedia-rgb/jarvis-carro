@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0c">
+<title>Jarvis · Mapa</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root{--bg:#0a0a0c;--card:#141418;--line:#24242b;--tx:#f2f2f5;--mut:#8b8b96;--ac:#5ac8fa}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:15px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+  #map{position:fixed;inset:0 0 auto 0;height:48vh;background:#0f0f12}
+  .sheet{position:fixed;inset:46vh 0 0 0;background:var(--bg);border-radius:22px 22px 0 0;box-shadow:0 -10px 40px #000a;overflow:auto;padding:14px 16px calc(24px + env(safe-area-inset-bottom));z-index:500}
+  .grab{width:38px;height:4px;border-radius:2px;background:var(--line);margin:0 auto 14px}
+  .car{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px}
+  .lbl{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+  .big{font-size:26px;font-weight:600;margin:4px 0 2px}
+  .sub{color:var(--mut)}
+  .row{display:flex;gap:10px;margin-top:14px}
+  button{font:inherit;color:var(--tx);background:#1d1d23;border:1px solid var(--line);border-radius:12px;padding:11px 14px;flex:1}
+  button.pri{background:var(--ac);color:#04131a;border-color:var(--ac);font-weight:600}
+  button:active{opacity:.7}
+  h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);font-weight:500;margin:22px 4px 8px}
+  .place{display:flex;align-items:center;gap:12px;padding:12px 14px;background:var(--card);border:1px solid var(--line);border-radius:14px;margin-bottom:8px}
+  .place b{font-weight:600}
+  .cnt{margin-left:auto;color:var(--mut);font-size:13px;white-space:nowrap}
+  .dot{width:10px;height:10px;border-radius:50%;background:#fff;flex:none}
+  .empty{color:var(--mut);padding:6px 4px}
+  .tools{display:flex;gap:8px;flex-wrap:wrap}
+  .tools button{flex:none;font-size:13px;padding:9px 12px}
+  .pulse{width:18px;height:18px;border-radius:50%;background:var(--ac);border:3px solid #fff;box-shadow:0 0 0 0 #5ac8fa99;animation:p 2s infinite}
+  @keyframes p{70%{box-shadow:0 0 0 16px #5ac8fa00}100%{box-shadow:0 0 0 0 #5ac8fa00}}
+  .fq{width:22px;height:22px;border-radius:50%;background:#fff;color:#000;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;border:2px solid #0a0a0c}
+  .leaflet-container{background:#0f0f12}
+  .toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:#000c;backdrop-filter:blur(10px);border:1px solid var(--line);padding:9px 16px;border-radius:20px;z-index:2000;font-size:14px;opacity:0;transition:.3s;pointer-events:none}
+  .toast.on{opacity:1}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="toast" id="toast"></div>
+<div class="sheet">
+  <div class="grab"></div>
+  <div class="car">
+    <div class="lbl">Mi carro</div>
+    <div class="big" id="carTitle">Sin registro</div>
+    <div class="sub" id="carSub">Aún no hay un estacionamiento guardado.</div>
+    <div class="row">
+      <button class="pri" id="btnGo">Cómo llegar</button>
+      <button id="btnHere">Estacionar aquí</button>
+    </div>
+  </div>
+
+  <h2>Lugares frecuentes</h2>
+  <div id="places"></div>
+
+  <h2>Datos</h2>
+  <div class="tools">
+    <button id="btnImport">Importar parking.txt</button>
+    <button id="btnExport">Respaldar</button>
+    <button id="btnRestore">Restaurar</button>
+    <button id="btnClear">Borrar todo</button>
+  </div>
+  <input type="file" id="fileTxt" accept=".txt,.csv,text/plain" hidden>
+  <input type="file" id="fileJson" accept=".json,application/json" hidden>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(function(){
+  var KEY='jarvis.v1', RADIUS=120; // metros para agrupar estacionamientos
+  var db=load();
+
+  function load(){
+    try{var d=JSON.parse(localStorage.getItem(KEY));if(d&&d.parks)return d;}catch(e){}
+    return {parks:[],labels:[]};
+  }
+  function save(){try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}}
+  function toast(t){var el=document.getElementById('toast');el.textContent=t;el.classList.add('on');setTimeout(function(){el.classList.remove('on')},2400);}
+
+  function hav(a,b){
+    var R=6371000,r=Math.PI/180,dLa=(b.lat-a.lat)*r,dLo=(b.lng-a.lng)*r;
+    var x=Math.sin(dLa/2)*Math.sin(dLa/2)+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dLo/2)*Math.sin(dLo/2);
+    return 2*R*Math.asin(Math.sqrt(x));
+  }
+  function num(s){return parseFloat(String(s).trim().replace(',','.'));}
+  function valid(lat,lng){return isFinite(lat)&&isFinite(lng)&&Math.abs(lat)<=90&&Math.abs(lng)<=180&&!(lat===0&&lng===0);}
+
+  function addPark(lat,lng,ts){
+    if(!valid(lat,lng))return false;
+    ts=ts||Date.now();
+    for(var i=0;i<db.parks.length;i++){if(Math.abs(db.parks[i].ts-ts)<60000&&hav(db.parks[i],{lat:lat,lng:lng})<30)return false;}
+    db.parks.push({ts:ts,lat:lat,lng:lng});
+    db.parks.sort(function(a,b){return a.ts-b.ts});
+    save();return true;
+  }
+
+  // Agrupa estacionamientos cercanos; frecuente = 2 o más visitas
+  function clusters(){
+    var cs=[];
+    db.parks.forEach(function(p){
+      var c=null,best=RADIUS;
+      cs.forEach(function(k){var d=hav(k,p);if(d<best){best=d;c=k;}});
+      if(c){c.n++;c.sa+=p.lat;c.so+=p.lng;c.lat=c.sa/c.n;c.lng=c.so/c.n;c.last=Math.max(c.last,p.ts);}
+      else cs.push({lat:p.lat,lng:p.lng,sa:p.lat,so:p.lng,n:1,last:p.ts});
+    });
+    cs.forEach(function(k){
+      var l=null,best=150;
+      db.labels.forEach(function(x){var d=hav(k,x);if(d<best){best=d;l=x;}});
+      k.label=l;
+    });
+    return cs.filter(function(k){return k.n>=2}).sort(function(a,b){return b.n-a.n});
+  }
+
+  function ago(ts){
+    var m=Math.round((Date.now()-ts)/60000);
+    if(m<1)return 'hace un momento';
+    if(m<60)return 'hace '+m+' min';
+    var h=Math.floor(m/60);
+    if(h<24)return 'hace '+h+' h '+(m%60?(m%60)+' min':'');
+    var d=Math.floor(h/24);return 'hace '+d+(d===1?' día':' días');
+  }
+
+  // Mapa
+  var map=L.map('map',{zoomControl:false,attributionControl:true}).setView([32.5149,-117.0382],12);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{
+    maxZoom:19,subdomains:'abcd',attribution:'&copy; OpenStreetMap &copy; CARTO'}).addTo(map);
+  var layer=L.layerGroup().addTo(map);
+
+  function render(){
+    layer.clearLayers();
+    var last=db.parks[db.parks.length-1];
+    var t=document.getElementById('carTitle'),s=document.getElementById('carSub');
+    if(last){
+      t.textContent='Estacionado '+ago(last.ts);
+      s.textContent=new Date(last.ts).toLocaleString('es-MX',{weekday:'short',hour:'2-digit',minute:'2-digit'})+' · '+last.lat.toFixed(5)+', '+last.lng.toFixed(5);
+      L.marker([last.lat,last.lng],{icon:L.divIcon({className:'',html:'<div class="pulse"></div>',iconSize:[18,18],iconAnchor:[9,9]})}).addTo(layer);
+    }else{t.textContent='Sin registro';s.textContent='Aún no hay un estacionamiento guardado.';}
+
+    var cs=clusters(),box=document.getElementById('places');box.innerHTML='';
+    if(!cs.length)box.innerHTML='<div class="empty">Aparecen aquí los sitios donde te estacionas 2 o más veces.</div>';
+    cs.forEach(function(k){
+      L.marker([k.lat,k.lng],{icon:L.divIcon({className:'',html:'<div class="fq">'+k.n+'</div>',iconSize:[22,22],iconAnchor:[11,11]})}).addTo(layer);
+      var d=document.createElement('div');d.className='place';
+      d.innerHTML='<span class="dot"></span><div><b></b><div class="sub">Última vez '+ago(k.last)+'</div></div><span class="cnt">'+k.n+' visitas</span>';
+      d.querySelector('b').textContent=k.label?k.label.name:'Sin nombre · toca para nombrar';
+      d.addEventListener('click',function(){
+        var n=prompt('Nombre de este lugar (Casa, Trabajo, Gym…)',k.label?k.label.name:'');
+        if(n===null)return;
+        db.labels=db.labels.filter(function(x){return hav(x,k)>=150});
+        if(n.trim())db.labels.push({lat:k.lat,lng:k.lng,name:n.trim().slice(0,40)});
+        save();render();
+      });
+      box.appendChild(d);
+    });
+    var pts=db.parks.map(function(p){return [p.lat,p.lng]});
+    if(pts.length)map.fitBounds(L.latLngBounds(pts).pad(0.3),{maxZoom:16,animate:false});
+  }
+
+  // Entrada desde Atajos: #p=lat;lng
+  function readHash(){
+    var m=(location.hash||'').match(/p=([^&]+)/);
+    if(!m)return;
+    var parts=decodeURIComponent(m[1]).split(/[;|]/);
+    history.replaceState(null,'',location.pathname+location.search);
+    if(addPark(num(parts[0]),num(parts[1])))toast('Estacionamiento guardado');
+    else toast('Ubicación no válida o repetida');
+  }
+
+  // Botones
+  document.getElementById('btnGo').onclick=function(){
+    var l=db.parks[db.parks.length-1];if(!l)return toast('No hay carro guardado');
+    location.href='https://maps.apple.com/?daddr='+l.lat+','+l.lng+'&dirflg=w';
+  };
+  document.getElementById('btnHere').onclick=function(){
+    if(!navigator.geolocation)return toast('Sin geolocalización');
+    toast('Buscando ubicación…');
+    navigator.geolocation.getCurrentPosition(function(p){
+      addPark(p.coords.latitude,p.coords.longitude);render();toast('Guardado');
+    },function(){toast('Permiso de ubicación denegado')},{enableHighAccuracy:true,timeout:15000});
+  };
+  document.getElementById('btnImport').onclick=function(){document.getElementById('fileTxt').click()};
+  document.getElementById('fileTxt').onchange=function(e){
+    var f=e.target.files[0];if(!f)return;
+    f.text().then(function(txt){
+      var n=0;
+      txt.split(/\r?\n/).forEach(function(line){
+        var c=line.split(';');if(c.length<2)return;
+        var ts=c[2]?Date.parse(c[2].trim()):NaN;
+        if(addPark(num(c[0]),num(c[1]),isNaN(ts)?undefined:ts))n++;
+      });
+      render();toast(n+' puntos importados');e.target.value='';
+    });
+  };
+  document.getElementById('btnExport').onclick=function(){
+    var b=new Blob([JSON.stringify(db)],{type:'application/json'});
+    var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='jarvis-respaldo.json';a.click();
+  };
+  document.getElementById('btnRestore').onclick=function(){document.getElementById('fileJson').click()};
+  document.getElementById('fileJson').onchange=function(e){
+    var f=e.target.files[0];if(!f)return;
+    f.text().then(function(t){
+      try{var d=JSON.parse(t);if(!d.parks)throw 0;db={parks:d.parks,labels:d.labels||[]};save();render();toast('Respaldo restaurado');}
+      catch(x){toast('Archivo no válido');}
+      e.target.value='';
+    });
+  };
+  document.getElementById('btnClear').onclick=function(){
+    if(confirm('¿Borrar todos los estacionamientos y nombres?')){db={parks:[],labels:[]};save();render();}
+  };
+
+  readHash();render();
+  setInterval(function(){if(db.parks.length)render();},60000);
+})();
+</script>
+</body>
+</html>
