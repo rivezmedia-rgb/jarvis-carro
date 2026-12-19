@@ -33,6 +33,7 @@
   @keyframes p{70%{box-shadow:0 0 0 16px #5ac8fa00}100%{box-shadow:0 0 0 0 #5ac8fa00}}
   .fq{width:22px;height:22px;border-radius:50%;background:#fff;color:#000;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;border:2px solid #0a0a0c}
   .leaflet-container{background:#0f0f12}
+  .dark-tiles{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9) saturate(.6)}
   .toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:#000c;backdrop-filter:blur(10px);border:1px solid var(--line);padding:9px 16px;border-radius:20px;z-index:2000;font-size:14px;opacity:0;transition:.3s;pointer-events:none}
   .toast.on{opacity:1}
 </style>
@@ -124,8 +125,8 @@
 
   // Mapa
   var map=L.map('map',{zoomControl:false,attributionControl:true}).setView([32.5149,-117.0382],12);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{
-    maxZoom:19,subdomains:'abcd',attribution:'&copy; OpenStreetMap &copy; CARTO'}).addTo(map);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+    maxZoom:19,className:'dark-tiles',attribution:'&copy; OpenStreetMap'}).addTo(map);
   var layer=L.layerGroup().addTo(map);
 
   function render(){
@@ -135,7 +136,7 @@
     if(last){
       t.textContent='Estacionado '+ago(last.ts);
       s.textContent=new Date(last.ts).toLocaleString('es-MX',{weekday:'short',hour:'2-digit',minute:'2-digit'})+' · '+last.lat.toFixed(5)+', '+last.lng.toFixed(5);
-      L.marker([last.lat,last.lng],{icon:L.divIcon({className:'',html:'<div class="pulse"></div>',iconSize:[18,18],iconAnchor:[9,9]})}).addTo(layer);
+      L.marker([last.lat,last.lng],{icon:L.divIcon({className:'',html:'<div class="pulse"></div>',iconSize:[18,18],iconAnchor:[9,9]})}).addTo(layer).on('click',function(){document.getElementById('btnGo').click();});
     }else{t.textContent='Sin registro';s.textContent='Aún no hay un estacionamiento guardado.';}
 
     var cs=clusters(),box=document.getElementById('places');box.innerHTML='';
@@ -171,7 +172,7 @@
   // Botones
   document.getElementById('btnGo').onclick=function(){
     var l=db.parks[db.parks.length-1];if(!l)return toast('No hay carro guardado');
-    location.href='https://maps.apple.com/?daddr='+l.lat+','+l.lng+'&dirflg=w';
+    location.href='https://maps.apple.com/?daddr='+l.lat+','+l.lng+'&dirflg=w&q=Mi%20carro';
   };
   document.getElementById('btnHere').onclick=function(){
     if(!navigator.geolocation)return toast('Sin geolocalización');
