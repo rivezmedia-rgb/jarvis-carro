@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0a0a0c">
 <title>Jarvis · Mapa</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Jarvis">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
 <style>
   :root{--bg:#0a0a0c;--card:#141418;--line:#24242b;--tx:#f2f2f5;--mut:#8b8b96;--ac:#5ac8fa}
@@ -211,6 +214,7 @@
     if(confirm('¿Borrar todos los estacionamientos y nombres?')){db={parks:[],labels:[]};save();render();}
   };
 
+  window.addEventListener('hashchange',function(){readHash();render();});
   readHash();render();
   setInterval(function(){if(db.parks.length)render();},60000);
 })();
